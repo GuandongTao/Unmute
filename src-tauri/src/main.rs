@@ -9,6 +9,7 @@ mod hotkey;
 mod logger;
 mod paste;
 mod setup;
+mod shared_whisper;
 
 use audio::AudioState;
 use config::{CleanupMode, Config};
