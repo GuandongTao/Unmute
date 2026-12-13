@@ -453,13 +453,19 @@ fn ensure_ollama(config: &Config) {
     }
 }
 
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        window.unminimize().ok();
+        window.show().ok();
+        window.set_focus().ok();
+    }
+}
+
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let config = Config::load();
     log::info!("Unmute starting with config: {:?}", config);
-
-    ensure_ollama(&config);
 
     let state = Arc::new(AppState {
         audio: AudioState::new(),
@@ -469,17 +475,29 @@ fn main() {
     });
 
     tauri::Builder::default()
+        // Must be first: a second launch hands off to the running app and exits.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            log::info!("Second launch detected; showing existing window");
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_shell::init())
         .manage(state.clone())
         .setup(move |app| {
             let handle = app.handle().clone();
 
-            // Build system tray
+            // Runs after the single-instance check, so a second launch never starts Ollama.
+            ensure_ollama(&state.config.lock().unwrap().clone());
+
+            // Build system tray (the only one: tauri.conf.json defines none)
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
 
-            TrayIconBuilder::new()
+            let mut tray = TrayIconBuilder::with_id("main");
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray
                 .menu(&menu)
                 .tooltip("Unmute - Voice Typing")
                 .on_menu_event(|app, event| match event.id.as_ref() {
@@ -487,12 +505,7 @@ fn main() {
                         hotkey::remove_hook();
                         app.exit(0);
                     }
-                    "show" => {
-                        if let Some(window) = app.get_webview_window("main") {
-                            window.show().ok();
-                            window.set_focus().ok();
-                        }
-                    }
+                    "show" => show_main_window(app),
                     _ => {}
                 })
                 .build(app)?;
